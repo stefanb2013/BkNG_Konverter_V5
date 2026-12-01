@@ -119,6 +119,13 @@ Nach der Konvertierung speichert der Konverter im BkNG-Projektordner einen Beric
 (`[ ]`), darunter die Details jedes Schritts. Das Abschlussfenster zeigt nur die Zahl
 der offenen Punkte und bietet an, den Bericht zu öffnen.
 
+In beiden Betriebsarten werden lokale Instanzen von Bk-Bausteinen aus `bkfbklib`
+in den `.var`-Dateien übernommener Tasks in die `Global.var` verschoben. Bei
+Namenskonflikten erhalten sie einen freien Suffix (`_001`, `_002`, …); der Bericht
+nennt die Anzahl und die Umbenennungen. Referenzen außerhalb der übernommenen
+Programme und gemeldete offene Punkte müssen geprüft werden. Nicht übernommene
+Tasks und lokale C-Deklarationen werden dabei nicht verändert.
+
 ### Konvertierung eines Bk2000-Projekts
 
 Der Bericht enthält eine Analyse des Bk2000-Projekts: Eine PtoP-Kopplung
@@ -251,7 +258,7 @@ Der Bericht nennt als offene Punkte, was der Konverter nicht selbst erledigen ka
   Datenmodul schon); die Kopplung ist durch OPC UA zu ersetzen.
 - Andere nicht eingetragene Objekte bei Bedarf von Hand übernehmen.
 
-### Haftungsausschluss
+### Projektbezogene Hinweise
 
 - **Agentic Engineering:** Dieses Projekt wurde mit Agentic Engineering erstellt:
   Quellcode, Tests und Dokumentation sind überwiegend von einem KI-Agenten (Claude
@@ -413,6 +420,12 @@ in the BkNG project folder. It lists all warnings and errors as open items
 (`[ ]`) at the top, followed by the details of every conversion step. The final
 dialog only shows the number of open items and offers to open the report.
 
+In both modes, local `bkfbklib` block instances in `.var` files of copied tasks
+are moved to `Global.var`. On a name conflict they receive an unused suffix
+(`_001`, `_002`, …); the report gives the count and lists renames. References
+outside the copied programs and reported open items must be checked. Tasks that
+are not copied and local C declarations are not changed.
+
 ### Converting a Bk2000 project
 
 The report contains an analysis of the Bk2000 project: a PtoP coupling
@@ -541,7 +554,7 @@ The report lists as open items what the converter cannot do itself:
   is); the coupling must be replaced by OPC UA.
 - Other objects that are not deployed must be taken over manually if needed.
 
-### Disclaimer
+### Project-Specific Notes
 
 - **Agentic engineering:** This project was created with agentic engineering: its
   source code, tests and documentation were mostly written by an AI agent (Claude
@@ -577,6 +590,30 @@ not included but required on the user's computer. Their own licenses apply:
 | Tcl/Tk (via `tkinter`, part of the Python installation) | user interface | Tcl/Tk license (BSD-style) | no |
 | Further parts of the Python installation, e.g. Expat (XML), zlib (ZIP), libffi (`ctypes`) | standard library | MIT, zlib License | no |
 | Automation Studio 6 | started on request to convert old Ladder Diagrams by its project upgrade | proprietary, B&R Industrial Automation GmbH | no |
+
+## Haftungsausschluss / Disclaimer
+
+### Haftungsausschluss
+
+* Lizenz: Der Quellcode dieser Software wird in diesem Repository unter der MIT-Lizenz zur Verfügung gestellt – mit Zustimmung des Autors und der B&R Industrie-Elektronik GmbH, die gemäß § 69b UrhG zur Ausübung der vermögensrechtlichen Befugnisse an der Software berechtigt ist. Komponenten Dritter unterliegen ihren jeweiligen Lizenzen. Produkte von B&R sind nicht Gegenstand dieser Lizenz und bedürfen einer eigenen Lizenz.
+* Kein Produkt: Weder der Autor, der Inhaber des Repositorys, noch die B&R Industrie-Elektronik GmbH oder andere Gesellschaften der ABB-Gruppe verkaufen die hier bereitgestellten Inhalte als Produkt. Die Bereitstellung erfolgt unentgeltlich und nicht im Rahmen einer Geschäftstätigkeit. Die Inhalte dieses Repositorys werden nicht als kommerzielles Softwareprodukt gepflegt und sollten auch nicht als solches betrachtet werden.
+* Kein Support: Für das Programm und die Codebasis wird kein Support angeboten oder geleistet. Es erfolgt keine Wartung, keine Fehlerbehebung auf Anfrage, keine Bereitstellung von Updates (einschließlich Sicherheitsupdates) oder Weiterentwicklung und es gibt keine garantierten Reaktionszeiten.
+* Keine Gewährleistung: Die Software wird „wie besehen“ („as is“) bereitgestellt – ohne jegliche ausdrückliche oder stillschweigende Gewährleistung. Der Nutzer ist für die Verwendung der Software allein verantwortlich.
+* Keine Garantie: Es wird keine Garantie übernommen, insbesondere nicht für die Eignung für einen bestimmten Zweck, Fehlerfreiheit oder Freiheit von Rechten Dritter, sowie die Vollständigkeit oder Richtigkeit – weder in Bezug auf den Code und dessen Funktionalität noch in Bezug auf die Dokumentation oder andere bereitgestellte Inhalte.
+* Haftung: Es gilt der Haftungsausschluss der MIT-Lizenz, soweit gesetzlich zulässig. Zwingende gesetzliche Haftung (e.g. Vorsatz, Verletzung des Lebens, des Körpers oder der Gesundheit sowie nach dem Produkthaftungsgesetz) bleibt unberührt.
+* Marken: B&R, Automation Studio, Automation Runtime, mappView, mappService, mappMotion, Safety+ sind Marken der B&R Industrial Automation GmbH bzw. einem Unternehmen der ABB-Gruppe. Es werden keine Markenrechte eingeräumt.
+* Im Falle von Abweichungen zwischen der deutschen und der englischen Fassung hat die deutsche Fassung Vorrang.
+
+### Disclaimer
+
+* License: The source code for this software is provided in this repository under the MIT License�with the consent of the author and B&R Industrie-Elektronik GmbH, which, pursuant to Section 69b of the German Copyright Act (UrhG), is entitled to exercise the economic rights regarding the software. Third-party components are subject to their respective licenses. B&R products are not covered by this license and require a separate license.
+* Not a Product: Neither the author, the repository owner, B&R Industrie-Elektronik GmbH, nor any other companies within the ABB Group sell the content provided here as a product. It is provided free of charge and not as part of any commercial business activity. The content of this repository is not maintained as a commercial software product and should not be regarded as such.
+* No Support: No support is offered or provided for the program or the codebase. There is no maintenance, no ad-hoc bug fixing, no provision of updates (including security updates) or further development, and there are no guaranteed response times.
+* No Warranty: The software is provided "as is"�without any express or implied warranties of any kind. The user is solely responsible for the use of the software.
+* No Guarantee: No guarantees are made�specifically regarding fitness for a particular purpose, the absence of errors, the absence of third-party rights, or the completeness or accuracy of the code, its functionality, the documentation, or any other provided content.
+* Liability: The liability disclaimer set forth in the MIT License applies to the fullest extent permitted by law. Mandatory statutory liability (e.g., for intent, injury to life, body, or health, or under the Product Liability Act) remains unaffected.
+* Trademarks: B&R, Automation Studio, Automation Runtime, mappView, mappService, mappMotion, and Safety+ are trademarks of B&R Industrial Automation GmbH or a company within the ABB Group. No trademark rights are granted.
+* In the event of any discrepancies between the German and the English version, the German version shall prevail.
 
 **Python modules used** (all from the standard library, no pip packages):
 `tkinter` (`ttk`, `filedialog`, `messagebox`, `scrolledtext`), `pathlib`, `os`,

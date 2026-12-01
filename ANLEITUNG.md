@@ -104,6 +104,11 @@ Testseiten), Ergänzen fehlender Deklarationen aus `Global.var`/`Global.typ` und
 
 ## Was der Konverter zusätzlich erledigt
 
+- Lokale Bk-Bausteine aus `bkfbklib` in den `.var`-Dateien übernommener Tasks
+  werden in die `Global.var` verschoben. Namenskonflikte werden durch einen freien
+  Suffix (`_001`, `_002`, …) aufgelöst und im Bericht genannt. Externe Referenzen
+  und gemeldete offene Punkte prüfen; nicht übernommene Tasks und lokale
+  C-Deklarationen werden nicht verändert.
 - **Kontaktpläne** im Format von Automation Studio < 6 werden mit Hilfe von Automation
   Studio 6 in dessen Format gebracht (siehe unten; entfällt bei einem AS6-Quellprojekt).
 - **Parameternamen** in den Initialisierungen der Bk-Datenpunkte werden so geschrieben,

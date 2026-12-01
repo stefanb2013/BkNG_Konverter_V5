@@ -403,6 +403,14 @@ TEXTS: dict[str, dict[str, str]] = {
         "step_migration_analysis": "Analysis of the BkNG project",
         "step_cleanup": "Remove examples and test pages of the base project",
         "step_global_migration": "Global declarations (Global.var, Global.typ)",
+        "step_globalize": "Local Bk variables",
+        "globalize_summary": "{count} local Bk variable(s) made global.\n",
+        "globalize_renamed": "{task}.{old} was renamed to {new}; check external references.",
+        "globalize_unsupported": "{path}: {names} not moved: unsupported declaration section {section}.",
+        "globalize_review": "{task}: check references to the moved variables in {files}.",
+        "globalize_visu_ambiguous": "VC4 datapoint {name} has multiple possible declarations; check its visualisation.",
+        "globalize_external": "Check task-scoped references outside the copied programs and migrated bindings: {names}.",
+        "globalize_datapoint_ambiguous": "{task}.{name}: the dplist entry is ambiguous; check the initial values.",
         "step_visu_task": "VisuTask settings",
         "step_application": "Tasks and data modules",
         "step_libraries": "Libraries",
@@ -788,6 +796,14 @@ TEXTS: dict[str, dict[str, str]] = {
         "step_migration_analysis": "Analyse des BkNG-Projekts",
         "step_cleanup": "Beispiele und Testseiten des Basisprojekts entfernen",
         "step_global_migration": "Globale Deklarationen (Global.var, Global.typ)",
+        "step_globalize": "Lokale Bk-Variablen",
+        "globalize_summary": "{count} lokale Bk-Variable(n) global gemacht.\n",
+        "globalize_renamed": "{task}.{old} wurde in {new} umbenannt; externe Referenzen prüfen.",
+        "globalize_unsupported": "{path}: {names} nicht übernommen: nicht unterstützter Deklarationsbereich {section}.",
+        "globalize_review": "{task}: Referenzen auf die globalisierten Variablen in {files} prüfen.",
+        "globalize_visu_ambiguous": "VC4-Datenpunkt {name} hat mehrere mögliche Deklarationen; Visualisierung prüfen.",
+        "globalize_external": "Taskbezogene Referenzen außerhalb der übernommenen Programme und Bindings prüfen: {names}.",
+        "globalize_datapoint_ambiguous": "{task}.{name}: der dplist-Eintrag ist nicht eindeutig; Initialwerte prüfen.",
         "step_visu_task": "VisuTask-Einstellungen",
         "step_application": "Tasks und Datenmodule",
         "step_libraries": "Bibliotheken",
@@ -3144,6 +3160,7 @@ class PlcDeclarations:
     # Casefolded task name: (task name, {casefolded variable: type}).
     tasks: dict[str, tuple[str, dict[str, str]]] = field(default_factory=dict)
     structs: dict[str, dict[str, str]] = field(default_factory=dict)
+    moved: dict[tuple[str, str], str] = field(default_factory=dict)
 
 
 def c_declarations(type_name: str, declarators: str) -> list[tuple[str, str]]:
@@ -3237,6 +3254,10 @@ def resolve_vc4_variable(declarations: PlcDeclarations, path: str) -> tuple[str,
         var_type = declarations.structs.get(var_type.casefold(), {}).get(root(member))
     if var_type and not var_type.startswith("*") and "[" in rest[-1]:
         var_type = element_type(var_type)
+    new_name = declarations.moved.get((scope.casefold(), root(rest[0])))
+    if new_name is not None:
+        rest[0] = re.sub(r"^[A-Za-z_]\w*", new_name, rest[0])
+        scope = "AsGlobalPV"
     return scope, ".".join(rest), var_type
 
 
@@ -3877,7 +3898,8 @@ def find_vis_file(cpu: Path, chooser: FileChooser | None) -> Path:
 
 
 def convert_user_visu(old_root: Path, new_root: Path, global_var: Path,
-                      chooser: FileChooser | None = None) -> VisuConversionResult:
+                      chooser: FileChooser | None = None,
+                      moved: dict[tuple[str, str], str] | None = None) -> VisuConversionResult:
     """Convert the VC4 user visualisation (uvis) of the Bk2000 project into BkVisu mappView pages.
 
     Each user page becomes a page below Logical/mappView/Visualization/Pages/BkVisu.
@@ -3900,7 +3922,22 @@ def convert_user_visu(old_root: Path, new_root: Path, global_var: Path,
     warnings: list[str] = []
     types = {name.casefold(): var_type for name, var_type in bk_variables(read_text(global_var))}
     dplist = read_text(discover_file(old_root, "dplist.dat", chooser))
+    aliases: dict[str, list[str]] = {}
+    unambiguous: dict[str, str] = {}
+    for (_, name), replacement in (moved or {}).items():
+        aliases.setdefault(name, []).append(replacement)
+    for name, replacements in aliases.items():
+        if len(replacements) == 1 and (name not in types or replacements[0].casefold() == name):
+            var_type = types.get(replacements[0].casefold())
+            if var_type:
+                types[name] = var_type
+                unambiguous[name] = replacements[0]
+        elif len(replacements) > 1 or name in types:
+            warnings.append(tr("globalize_visu_ambiguous", name=name))
     datapoints, titles = uvis_datapoints(dplist, types), uvis_titles(dplist)
+    for key, name in datapoints.items():
+        if name.casefold() in unambiguous:
+            datapoints[key] = unambiguous[name.casefold()]
     library = bkvisu_library(new_logical)
     if not library:
         warnings.append(tr("warn_visu_no_library", path=new_logical.joinpath(*MAPPVIEW_BKVISU_LIBRARY)))
@@ -3929,6 +3966,7 @@ def convert_user_visu(old_root: Path, new_root: Path, global_var: Path,
     # added to the Cpu.sw only if the old project deploys it.
     old_logical = logical_dir(old_root)
     plc = plc_declarations(old_logical)
+    plc.moved = moved or {}
     new_globals, new_programs = global_variable_names(new_logical), logical_programs(new_logical)
     old_programs = logical_programs(old_logical)
     taken_over: dict[str, tuple[str, bool]] = {}  # casefolded task: (task, deployed)
@@ -4258,6 +4296,7 @@ class MigrationResult:
     """Details (report text) and warnings (open items) of one migration step."""
     details: str = ""
     warnings: list[str] = field(default_factory=list)
+    programs: list[Path] = field(default_factory=list)
 
 
 @dataclass
@@ -4789,6 +4828,241 @@ def global_variable_names(logical: Path) -> set[str]:
     return names
 
 
+def globalize_bk_variables(new_root: Path, global_var: Path, programs: list[Path],
+                           old_root: Path | None = None, chooser: FileChooser | None = None, legacy: bool = False
+                           ) -> tuple[MigrationResult, dict[tuple[str, str], str]]:
+    """Move Bk function-block instances of copied programs into Global.var."""
+    logical = logical_dir(new_root)
+    folders = sorted({logical / path for path in programs if (logical / path).is_dir()})
+    library = bk_library_members(new_root)
+    types = set(library) if library is not None else set(OPCUA_TYPE_MEMBERS)
+    if old_root is not None:
+        old_library = bk_library_members(old_root)
+        if old_library:
+            types.update(old_library)
+    types = {name for name in types if name.startswith("bk")}
+    occurrences: dict[str, int] = {}
+    for path in logical.rglob("*.var"):
+        for _, names, _ in iec_entries(read_text(path), "var"):
+            for name in names:
+                occurrences[name.casefold()] = occurrences.get(name.casefold(), 0) + 1
+    reserved = set(occurrences)
+    result = MigrationResult()
+    moved: dict[tuple[str, str], str] = {}
+    sections: OrderedDict[str, list[str]] = OrderedDict()
+    changes: dict[Path, tuple[str, str]] = {}
+    renamed_by_task: dict[Path, dict[str, str]] = {}
+    datapoints: dict[str, Datapoint] = {}
+    groups: dict[str, str] = {}
+    if old_root is not None and legacy:
+        dplist = discover_file(old_root, "dplist.dat", chooser)
+        datapoints = parse_datapoints(read_text(dplist))
+        groups = parse_groups(read_text(discover_file(old_root, "gruppen.dat", chooser)))
+    for folder in folders:
+        task_renames: dict[str, str] = {}
+        for path in sorted(folder.rglob("*.var")):
+            text, encoding = read_text_with_encoding(path)
+            updated = text
+            for header, names, source in iec_entries(text, "var"):
+                declaration = re.match(r"(?s)^(\s*)([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)"
+                                       r"(\s*:\s*(?:\{[^}]*\}\s*)*)([A-Za-z_]\w*)\s*(?=;|:=)",
+                                       blank_iec_comments(source))
+                if declaration is None or declaration.group(4).casefold() not in types:
+                    continue
+                if header not in ("VAR", "VAR RETAIN", "VAR PERSISTENT", "VAR CONSTANT"):
+                    result.warnings.append(tr("globalize_unsupported", path=path, names=", ".join(names),
+                                              section=header))
+                    continue
+                removable = source if source in updated else source.rstrip("\r\n")
+                if removable not in updated:
+                    raise ConversionError(f"{path}: could not remove declaration {', '.join(names)}")
+                updated = updated.replace(removable, "", 1)
+                for name in names:
+                    if (folder.name.casefold(), name.casefold()) in moved:
+                        raise ConversionError(f"{path}: duplicate local variable {folder.name}.{name}")
+                    new_name = name
+                    if occurrences[name.casefold()] > 1:
+                        index = 1
+                        while f"{name}_{index:03d}".casefold() in reserved:
+                            index += 1
+                        new_name = f"{name}_{index:03d}"
+                        task_renames[name.casefold()] = new_name
+                        result.warnings.append(tr("globalize_renamed", task=folder.name, old=name, new=new_name))
+                    reserved.add(new_name.casefold())
+                    moved[(folder.name.casefold(), name.casefold())] = new_name
+                    declaration_text = (source[:declaration.start(2)] + new_name
+                                        + source[declaration.end(2):])
+                    point = datapoints.get(name.casefold())
+                    simple = VARIABLE_RE.match(declaration_text.strip())
+                    if point and occurrences[name.casefold()] > 1:
+                        result.warnings.append(tr("globalize_datapoint_ambiguous", task=folder.name, name=name))
+                    elif point and simple:
+                        group = None if declaration.group(4).casefold() == "bkstat" else groups.get(name.casefold())
+                        if group is None and declaration.group(4).casefold() != "bkstat" and name.casefold() != "uststatus":
+                            result.warnings.append(tr("warn_no_group", name=name))
+                        declaration_text = (declaration.group(1) + render_datapoint(
+                            simple, point, group, point.block_defaults.get(type_block_name(declaration.group(4)), []))
+                            + ("\r\n" if "\r\n" in source else "\n"))
+                    sections.setdefault(header, []).append(declaration_text)
+            if updated != text:
+                changes[path] = (updated, encoding)
+        if task_renames:
+            renamed_by_task[folder] = task_renames
+
+    text, encoding = read_text_with_encoding(global_var)
+    newline = "\r\n" if "\r\n" in text else "\n"
+    for header, declarations in sections.items():
+        block = header + "\n" + "".join(declarations) + "END_VAR\n"
+        text += (newline if text and not text.endswith("\n") else "") + block.replace("\r\n", "\n").replace("\n", newline)
+    if sections:
+        members, from_project = bk_type_members(logical)
+        text, unknown = normalize_initializer_members(text, members)
+        if from_project:
+            result.warnings += unknown_member_warnings(unknown)
+        write_like(global_var, text, encoding)
+        for path, (updated, file_encoding) in changes.items():
+            write_like(path, updated, file_encoding)
+
+    for folder, renames in renamed_by_task.items():
+        other_files: list[str] = []
+        for path in sorted(folder.rglob("*")):
+            if not path.is_file():
+                continue
+            suffix = path.suffix.casefold()
+            if suffix not in (".st", ".ld", ".var", ".c", ".h", ".cpp"):
+                if suffix not in (".prg", ".typ"):
+                    other_files.append(path.name)
+                continue
+            original, file_encoding = read_text_with_encoding(path)
+            if suffix == ".ld":
+                def rename_tag(match: re.Match[str]) -> str:
+                    tag = match.group(0)
+                    return re.sub(r'(\bname=")([^"]+)(")',
+                                  lambda item: item.group(1) + rename_expression(item.group(2), renames)
+                                  + item.group(3), tag, count=1)
+                updated = re.sub(r"<(?:analog|contact|coil|functionblock)\b[^>]*>", rename_tag, original,
+                                 flags=re.IGNORECASE)
+                updated = re.sub(r'(<block\b[^>]*\binstanceName=")([^"]+)(")',
+                                 lambda match: match.group(1) + rename_expression(match.group(2), renames)
+                                 + match.group(3), updated, flags=re.IGNORECASE)
+                updated = re.sub(r"(<(?:variable|expression)>)([^<]*)(</(?:variable|expression)>)",
+                                 lambda match: match.group(1) + rename_expression(match.group(2), renames)
+                                 + match.group(3), updated, flags=re.IGNORECASE)
+            else:
+                updated = rename_program_identifiers(original, renames, c_language=suffix in (".c", ".h", ".cpp"))
+            if updated != original:
+                write_like(path, updated, file_encoding)
+        if other_files:
+            result.warnings.append(tr("globalize_review", task=folder.name, files=", ".join(other_files)))
+    result.details = tr("globalize_summary", count=len(moved))
+    if moved:
+        result.details += "".join(f"- {task}.{name} -> {new}\n" for (task, name), new in moved.items())
+        result.warnings.append(tr("globalize_external",
+                                  names=", ".join(f"{task}.{name}" for task, name in moved)))
+    return result, moved
+
+
+def rename_expression(text: str, renames: dict[str, str]) -> str:
+    """Rename root identifiers, not structure members."""
+    return re.sub(r"(?<![\w.>])([A-Za-z_]\w*)",
+                  lambda match: renames.get(match.group(1).casefold(), match.group(1)), text)
+
+
+def rename_program_identifiers(text: str, renames: dict[str, str], c_language: bool = False) -> str:
+    """Rename program identifiers outside comments, strings and structure-member accesses."""
+    tokens = (re.compile(r'/\*.*?\*/|//[^\r\n]*|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'',
+                         re.DOTALL) if c_language else IEC_COMMENT_RE)
+    parts: list[str] = []
+    start = 0
+    for match in tokens.finditer(text):
+        parts.append(rename_expression(text[start:match.start()], renames))
+        parts.append(match.group(0))
+        start = match.end()
+    parts.append(rename_expression(text[start:], renames))
+    return "".join(parts)
+
+
+def globalized_binding_references(text: str, moved: dict[tuple[str, str], str]) -> str:
+    def replace_ref(match: re.Match[str]) -> str:
+        new = moved.get((match.group("scope").casefold(), match.group("name").casefold()))
+        return f'refId="::AsGlobalPV:{new}' if new is not None else match.group(0)
+    return MV_OPCUA_REF_RE.sub(replace_ref, text)
+
+
+def globalized_mapping_references(text: str, moved: dict[tuple[str, str], str]) -> str:
+    def replace_code(code: str) -> str:
+        for (task, name), new in moved.items():
+            code = re.sub(rf"(?<![\w.]){re.escape(task)}\.{re.escape(name)}(?!\w)", new, code,
+                          flags=re.IGNORECASE)
+        return code
+
+    parts: list[str] = []
+    start = 0
+    protected = re.compile(IEC_COMMENT_RE.pattern + r'|"(?:\$.|[^"$\r\n])*"', re.DOTALL)
+    for match in protected.finditer(text):
+        parts.append(replace_code(text[start:match.start()]))
+        parts.append(match.group(0))
+        start = match.end()
+    parts.append(replace_code(text[start:]))
+    return "".join(parts)
+
+
+def globalize_references(cpu: Path, moved: dict[tuple[str, str], str],
+                         chooser: FileChooser | None = None) -> None:
+    """Update migrated task-scoped mappView bindings and OPC UA entries."""
+    if not moved:
+        return
+    enabled_moved: set[str] = set()
+    for path in sorted(cpu.rglob("*")):
+        if not path.is_file():
+            continue
+        suffix = path.suffix.casefold()
+        if suffix not in (".binding", ".eventbinding", ".uad", ".iom", ".vvm"):
+            continue
+        text, encoding = read_text_with_encoding(path)
+        updated = text
+        if suffix in (".binding", ".eventbinding"):
+            updated = globalized_binding_references(updated, moved)
+        elif suffix in (".iom", ".vvm"):
+            updated = globalized_mapping_references(updated, moved)
+        elif suffix == ".uad":
+            def remove_task_variables(match: re.Match[str]) -> str:
+                task = match.group("name").casefold()
+                body = match.group("body")
+                if not body:
+                    return match.group(0)
+                entries: list[tuple[int, int, str]] = []
+                depth, start, name = 0, 0, ""
+                for tag in UA_VARIABLE_TAG_RE.finditer(body):
+                    if tag.group(0).startswith("</"):
+                        depth -= 1
+                        if depth == 0:
+                            entries.append((start, tag.end(), name))
+                    elif depth == 0:
+                        start = tag.start()
+                        name = xml_attribute(tag.group(0), "Name")
+                        if tag.group("empty"):
+                            entries.append((start, tag.end(), name))
+                        else:
+                            depth += 1
+                    elif not tag.group("empty"):
+                        depth += 1
+                for start, end, name in reversed(entries):
+                    replacement = moved.get((task, name.casefold()))
+                    if replacement is not None:
+                        enabled_moved.add(replacement)
+                        body = body[:start] + body[end:]
+                return match.group(0).replace(match.group("body"), body, 1)
+            updated = UA_TASK_RE.sub(remove_task_variables, updated)
+        if updated != text:
+            write_like(path, updated, encoding)
+    if enabled_moved:
+        enabled, _ = opcua_enabled(cpu)
+        missing = sorted(name for name in enabled_moved if name.casefold() not in enabled)
+        if missing:
+            add_opcua_entries(opcua_target(cpu, chooser), missing, [])
+
+
 def migrate_global_declarations(old_root: Path, new_root: Path) -> tuple[MigrationResult, Path]:
     """Add the declarations of the old Global.var and Global.typ to those of the new base project.
 
@@ -5099,6 +5373,7 @@ def migrate_application(old_root: Path, new_root: Path, chooser: FileChooser | N
                         and not (new_logical / package / child).exists():
                     copy_logical_file(old_logical, new_logical, package / child, packages_updated)
                     files += 1
+    result.programs = tasks
     deployed, warnings = deploy_tasks(old_root, new_root, tasks, chooser)
     result.warnings += warnings
     result.details += tr("application_tasks", tasks=len(tasks), files=files, deployed=len(deployed)) + "".join(
@@ -5700,7 +5975,8 @@ def add_opcua_entries(target: Path, variables: list[str], tasks: list[tuple[str,
     target.write_text(text, encoding=encoding, newline="")
 
 
-def migrate_opcua(old_root: Path, new_root: Path, global_var: Path, chooser: FileChooser | None = None) -> MigrationResult:
+def migrate_opcua(old_root: Path, new_root: Path, global_var: Path, chooser: FileChooser | None = None,
+                  moved: dict[tuple[str, str], str] | None = None) -> MigrationResult:
     """Enable the Bk datapoints and all further variables that were enabled in the old project in OPC UA."""
     old_root, new_root = old_root.resolve(), new_root.resolve()
     bk = enable_opcua_variables(new_root, global_var, chooser)
@@ -5735,7 +6011,10 @@ def migrate_opcua(old_root: Path, new_root: Path, global_var: Path, chooser: Fil
         for task in UA_TASK_RE.finditer(text):
             name = task.group("name")
             if name.casefold() in programs and name.casefold() not in enabled_tasks:
-                tasks.append((name, [variable for _, _, variable in ua_top_level_variables(task.group("body") or "")]))
+                task_variables = [variable for _, _, variable in ua_top_level_variables(task.group("body") or "")
+                                  if (name.casefold(), variable.casefold()) not in (moved or {})]
+                if task_variables:
+                    tasks.append((name, task_variables))
     add_opcua_entries(bk.target, variables, tasks)
     if variables or tasks:
         result.details += tr("opcua_further", variables=", ".join(variables) or "-",
@@ -5893,7 +6172,8 @@ def migrate_session_variables(old_logical: Path, new_logical: Path, names: set[s
     return added
 
 
-def migrate_visu(old_root: Path, new_root: Path, chooser: FileChooser | None = None) -> MigrationResult:
+def migrate_visu(old_root: Path, new_root: Path, chooser: FileChooser | None = None,
+                 moved: dict[tuple[str, str], str] | None = None) -> MigrationResult:
     """Take over the customer-specific mappView visualisation of the old BkNG project.
 
     The customer pages (BkVisu pages and further pages unknown to the base
@@ -6065,6 +6345,8 @@ def migrate_visu(old_root: Path, new_root: Path, chooser: FileChooser | None = N
         root = MV_SET_ID_RE.search(text)
         for match in (MV_BINDING_RE if suffix == ".binding" else MV_EVENT_BINDING_RE).finditer(text):
             element = match.group(0)
+            if moved:
+                element = globalized_binding_references(element, moved)
             if not any(xml_attribute(tag.group(0), "contentRefId") in migrated_contents
                        for tag in MV_REFERENCE_TAG_RE.finditer(element)):
                 continue
@@ -6870,10 +7152,15 @@ class ConverterApp(ttk.Frame):
         if unpacked is not None:
             report.sections.append(ReportSection(tr("step_unpack"), tr("zip_extracted", path=unpacked.parent)))
         global_var: list[Path] = []  # the converted global.var, needed by the OPC UA and visu steps
+        copied_programs: list[Path] = []
+        moved: dict[tuple[str, str], str] = {}
+        unmatched_warning: list[str] = []
 
         def convert_global() -> ReportSection:
             result = convert(old_root, new_root, chooser)
             global_var.append(result.target)
+            if result.unmatched:
+                unmatched_warning.append(tr("warn_unmatched", count=result.unmatched))
             details = tr("summary", converted=result.converted, copied=result.copied, target=result.target)
             if result.ust_target:
                 details += tr("ust_written", name=result.ust_name, path=result.ust_target)
@@ -6881,6 +7168,7 @@ class ConverterApp(ttk.Frame):
 
         def ladder_tasks() -> ReportSection:
             ladder = copy_ladder_tasks(old_root, new_root, chooser)
+            copied_programs.extend(ladder.tasks)
             details = (tr("ladder_summary", tasks=len(ladder.tasks), files=ladder.files_copied,
                           overwritten=ladder.files_overwritten, packages=len(ladder.packages_updated))
                        + tr("ladder_deployed", count=len(ladder.deployed))
@@ -6934,7 +7222,11 @@ class ConverterApp(ttk.Frame):
                                                       replaced=opcua.replaced, path=opcua.target), opcua.warnings)
 
         def user_visu() -> ReportSection:
-            visu = convert_user_visu(old_root, new_root, global_var[0], chooser)
+            visu = convert_user_visu(old_root, new_root, global_var[0], chooser, moved)
+            old_logical = logical_dir(old_root)
+            old_programs = logical_programs(old_logical)
+            copied_programs.extend(old_programs[task.casefold()].relative_to(old_logical)
+                                   for task, _ in visu.tasks if task.casefold() in old_programs)
             if visu.visu is None:
                 details = tr("visu_none")
             else:
@@ -7008,6 +7300,34 @@ class ConverterApp(ttk.Frame):
             global_var.append(target)
             return result
 
+        def application() -> MigrationResult:
+            result = migrate_application(old_root, new_root, chooser)
+            copied_programs.extend(result.programs)
+            return result
+
+        def globalize() -> MigrationResult:
+            result, transferred = globalize_bk_variables(new_root, global_var[0], copied_programs,
+                                                         old_root, chooser, legacy=not migration)
+            moved.update(transferred)
+            if len(moved) != len(transferred):
+                result.details = tr("globalize_summary", count=len(moved)) + result.details.split("\n", 1)[1]
+            if not migration and unmatched_warning:
+                declarations = {name.casefold() for _, names, _ in iec_entries(read_text(global_var[0]), "var")
+                                for name in names}
+                points = parse_datapoints(read_text(discover_file(old_root, "dplist.dat", chooser)))
+                unmatched = len(set(points) - declarations - {name for _, name in moved})
+                section = next(section for section in report.sections if section.title == tr("step_global"))
+                section.warnings.remove(unmatched_warning[0])
+                if unmatched:
+                    unmatched_warning[0] = tr("warn_unmatched", count=unmatched)
+                    section.warnings.append(unmatched_warning[0])
+                else:
+                    unmatched_warning.clear()
+            if moved:
+                cpu = configuration_cpu(active_configuration(project_root(new_root), chooser, ask=True))
+                globalize_references(cpu, moved, chooser)
+            return result
+
         if migration:
             steps = [("step_migration_analysis", True, migration_step("step_migration_analysis", migration_analysis)),
                      ("step_cleanup", True, migration_step("step_cleanup",
@@ -7016,7 +7336,7 @@ class ConverterApp(ttk.Frame):
                      ("step_visu_task", True, migration_step("step_visu_task",
                                                              lambda: migrate_visu_task_settings(old_root, new_root))),
                      ("step_application", options["migrate_application"], migration_step(
-                         "step_application", lambda: migrate_application(old_root, new_root, chooser))),
+                         "step_application", application)),
                      ("step_libraries", options["migrate_application"], migration_step(
                          "step_libraries", lambda: migrate_libraries(old_root, new_root, chooser))),
                      # The hardware of an AS6 project is taken over 1:1, its Ethernet settings with it.
@@ -7037,10 +7357,11 @@ class ConverterApp(ttk.Frame):
                      ("step_ua_cs_config", options["migrate_ua_cs_config"], migration_step(
                          "step_ua_cs_config",
                          lambda: take_over_config(old_root, new_root, UA_CS_CONFIG_SUFFIX, chooser))),
+                     ("step_globalize", True, migration_step("step_globalize", globalize)),
                      ("step_opcua", options["enable_opcua"], migration_step(
-                         "step_opcua", lambda: migrate_opcua(old_root, new_root, global_var[0], chooser))),
+                         "step_opcua", lambda: migrate_opcua(old_root, new_root, global_var[0], chooser, moved))),
                      ("step_visu_migration", options["migrate_visu"], migration_step(
-                         "step_visu_migration", lambda: migrate_visu(old_root, new_root, chooser))),
+                         "step_visu_migration", lambda: migrate_visu(old_root, new_root, chooser, moved))),
                      # The Ladder Diagrams of an AS6 project are in the AS6 format already.
                      ("step_ladder_migration", not as6, ladder_migration)]
         else:
@@ -7050,8 +7371,10 @@ class ConverterApp(ttk.Frame):
                      ("step_data", options["copy_data"], data_objects),
                      ("step_io", options["copy_io"], io_configuration),
                      ("step_ethernet", options["copy_ethernet"], ethernet_settings),
-                     ("step_opcua", options["enable_opcua"], opcua_variables),
+                     ("step_globalize", True, migration_step("step_globalize", globalize)),
                      ("step_visu", options["convert_visu"], user_visu),
+                     ("step_globalize", options["convert_visu"], migration_step("step_globalize", globalize)),
+                     ("step_opcua", options["enable_opcua"], opcua_variables),
                      ("step_ladder_migration", True, ladder_migration)]
         enabled_steps = [(title, step) for title, enabled, step in steps if enabled]
         for number, (title, step) in enumerate(enabled_steps):
